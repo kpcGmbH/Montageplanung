@@ -2961,7 +2961,7 @@
     if (!cur || CELL_TYPE_TEXT_SET.has(cur)) wText.value = CELL_TYPE_TEXT[wType.value] || '';
   });
   // Text getippt → passenden Typ (Farbe) mit auswählen, z. B. „Kundendienst Bamberg" → Kundendienst, „Wartung …" → Kundendienst
-  const TYPE_WORDS = [[/^(kundendienst|wartung|reparatur|störung|service)/i, 'kundendienst'], [/^(ibn|inbetriebnahme|einweisung)/i, 'ibn'], [/^(büro|buero|office|schulung)/i, 'buero'],
+  var TYPE_WORDS = [[/^(kundendienst|wartung|reparatur|störung|service)/i, 'kundendienst'], [/^(ibn|inbetriebnahme|einweisung)/i, 'ibn'], [/^(büro|buero|office|schulung)/i, 'buero'],
     [/^bauleitung/i, 'bauleitung'], [/^(n\.?\s?v\.?|krank)/i, 'nv'], [/^(frei|urlaub)/i, 'urlaub'], [/^(montage|demontage)/i, 'montage']];
   wText.addEventListener('input', () => {
     const t = wText.value.trim(), hit = TYPE_WORDS.find(([re]) => re.test(t));
@@ -3028,6 +3028,7 @@
     const blank = !note && !der.projects.length && !der.urlaub;
     wText.value = note ? note.text : (blank ? (CELL_TYPE_TEXT[wType.value] || '') : '');
     S('w-pos').value = note && note.pos === 'vor' ? 'vor' : 'nach';
+    if (note && note.type === CELL_TYPE_DEFAULT) { const hit = TYPE_WORDS.find(([re]) => re.test((note.text || '').trim())); if (hit && hit[1] !== CELL_TYPE_DEFAULT && CELL_TYPES[hit[1]]) wType.value = hit[1]; }   // früher falsch als Montage gespeichert
     curCellCtx.order = (PLAN.dayOrder || {})[key] || null;
     // Löschen anzeigen, wenn es eine manuelle Notiz ODER einen Zeitplan-Einsatz zum Entfernen gibt
     document.getElementById('w-delete').style.display = (assignments[key] || der.projects.length) ? '' : 'none';
@@ -4061,6 +4062,7 @@
   (function versionWatch() {
     const runSrc = (document.querySelector('script[src*="app.js"]') || {}).src || '';
     const running = +((runSrc.match(/[?&]v=(\d+)/) || [])[1] || 0);
+    { const bt = document.querySelector('.brand-title'); if (bt && running) bt.title = 'Version ' + running; }   // Version per Maus über „Montageplanung" sichtbar
     if (!running || location.protocol === 'file:') return;
     let banner = null;
     const freshUrl = (v) => location.pathname + '?v=' + v;   // eigene URL → kein zwischengespeichertes index.html
