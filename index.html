@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Montageplanung – Zeitplan</title>
-  <link rel="stylesheet" href="styles.css?v=130">
+  <link rel="stylesheet" href="styles.css?v=131">
 </head>
 <body>
   <!-- Login-Gate: App erst nach Microsoft-Anmeldung sichtbar (keine Demodaten) -->
@@ -111,12 +111,17 @@
         <button id="w-proj-add" class="btn" type="button">+ Baustelle</button>
       </div>
       <div id="w-note-fields">
-        <label>Zusätzlicher Termin / Notiz <span class="w-hint">(steht neben dem Einsatz)</span>
+        <label>Zusätzlicher Termin / Notiz <span class="w-hint">(steht neben dem Einsatz – Speichern übernimmt ihn)</span>
           <input id="w-text" type="text" placeholder="z. B. Wartung, Arzt, Büro, Schulung …">
         </label>
-        <label>Typ / Farbe
-          <select id="w-type"></select>
-        </label>
+        <div class="row2">
+          <label>Typ / Farbe
+            <select id="w-type"></select>
+          </label>
+          <label>Reihenfolge
+            <select id="w-pos"><option value="nach">nach dem Einsatz</option><option value="vor">vor dem Einsatz</option></select>
+          </label>
+        </div>
       </div>
       <label id="w-car-wrap">Fahrzeug an diesem Tag
         <select id="w-car"></select>
@@ -357,8 +362,8 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.4/lib/msal-browser.min.js"></script>
-  <script src="data.js?v=130"></script>
-  <script src="cloud.js?v=130"></script>
-  <script src="app.js?v=130"></script>
+  <script src="data.js?v=131"></script>
+  <script src="cloud.js?v=131"></script>
+  <script src="app.js?v=131"></script>
 </body>
 </html>

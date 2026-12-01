@@ -44,7 +44,7 @@
   // ---- Persistenz (Gruppen/Zeilen + Monteure-Team) ----
   function snapshot() {
     const groups = PLAN.groups.map(g => ({ name: g.name, rows: g.rows.map(r => ({ id: r.id, label: r.label, site: r.site, nummer: r.nummer, ort: r.ort, name: r.name, strasse: r.strasse, plz: r.plz, ti: r.ti, archived: r.archived, capRole: r.capRole, bars: r.bars })) }));
-    return { groups, team: PLAN.team, assignments, vehicles: (PLAN.vehicles || []), cars: (PLAN.cars || {}), nights: (PLAN.nights || {}), changelog: (PLAN.changelog || []) };
+    return { groups, team: PLAN.team, assignments, vehicles: (PLAN.vehicles || []), cars: (PLAN.cars || {}), nights: (PLAN.nights || {}), dayOrder: (PLAN.dayOrder || {}), changelog: (PLAN.changelog || []) };
   }
   function applySnapshot(data) {
     if (data && Array.isArray(data.groups) && data.groups.length) PLAN.groups = data.groups;
@@ -56,6 +56,7 @@
     for (const v of (PLAN.vehicles || [])) if (v.name === 'KP-190') v.name = 'KP-170';   // Korrektur: das Fahrzeug heißt KP-170 (ID bleibt, damit Zuordnungen gelten)
     if (data && data.cars && typeof data.cars === 'object') PLAN.cars = data.cars; else PLAN.cars = PLAN.cars || {};
     if (data && data.nights && typeof data.nights === 'object') PLAN.nights = data.nights; else PLAN.nights = PLAN.nights || {};
+    if (data && data.dayOrder && typeof data.dayOrder === 'object') PLAN.dayOrder = data.dayOrder; else PLAN.dayOrder = PLAN.dayOrder || {};
     // Changelog (Änderungsverlauf) – geteilt über den 3-Wege-Merge (Array-Vereinigung über id)
     if (data && Array.isArray(data.changelog)) PLAN.changelog = data.changelog;
     else PLAN.changelog = PLAN.changelog || [];
@@ -2114,12 +2115,12 @@
             // Übernachtung als Vorgabe, wenn die Person am Folgetag in derselben Phase weiterarbeitet
             // (Zuordnungen können taggenau zerstückelt sein → über alle Bereiche der Person prüfen)
             const nx = addDays(ms, 1);
-            if (ph.overnight && (ph.weekend || isWorkdayMs(nx)) && assignedRanges(ph).some(q => q.id === r.id && parse(q.start) <= nx && parse(q.end) >= nx)) c.nightDef = true; if (isHalf(ph) && isoStr(ms) === ph.end) c.half = true; if (c.projects.indexOf(name) < 0) c.projects.push(name); if (c.labels.indexOf(shown) < 0) c.labels.push(shown); if (addrLine && c.addrs.indexOf(addrLine) < 0) c.addrs.push(addrLine); if (unconf) c.unconfirmed = true; }, !!ph.weekend);
+            if (ph.overnight && (ph.weekend || isWorkdayMs(nx)) && assignedRanges(ph).some(q => q.id === r.id && parse(q.start) <= nx && parse(q.end) >= nx)) c.nightDef = true; if (isHalf(ph) && isoStr(ms) === ph.end) c.half = true; if (c.projects.indexOf(name) < 0) c.projects.push(name); if (c.labels.indexOf(shown) < 0) { c.labels.push(shown); (c.labRow = c.labRow || {})[shown] = row.id; } if (addrLine && c.addrs.indexOf(addrLine) < 0) c.addrs.push(addrLine); if (unconf) c.unconfirmed = true; }, !!ph.weekend);
         }
         // Bauleitung: dem Bauleiter die Baustelle des Tages zuordnen
         for (const r of blRanges(bar)) {
           const shownBl = shown + (r.task ? ' · ' + blTaskLabel(r.task) : '');
-          eachWorkday(r.start, r.end, (ms) => { const c = get(r.id, ms); addTi(c, null); if (c.projects.indexOf(name) < 0) c.projects.push(name); if (c.labels.indexOf(shownBl) < 0) c.labels.push(shownBl); if (addrLine && c.addrs.indexOf(addrLine) < 0) c.addrs.push(addrLine); if (unconf) c.unconfirmed = true; });
+          eachWorkday(r.start, r.end, (ms) => { const c = get(r.id, ms); addTi(c, null); if (c.projects.indexOf(name) < 0) c.projects.push(name); if (c.labels.indexOf(shownBl) < 0) { c.labels.push(shownBl); (c.labRow = c.labRow || {})[shownBl] = row.id; } if (addrLine && c.addrs.indexOf(addrLine) < 0) c.addrs.push(addrLine); if (unconf) c.unconfirmed = true; });
         }
       }
     }
@@ -2436,13 +2437,15 @@
         const svcTxt = svc.map(x => 'Wartung ' + (x.s.kunde || '') + (x.s.ort ? ' ' + x.s.ort : '')).join(' / ');
         const note = svc.length ? { text: (manualNote ? manualNote.text + ' · ' : '') + svcTxt, type: manualNote && ABSENCE_TYPES.has(manualNote.type) ? manualNote.type : 'kundendienst', svc: true } : manualNote;
         const proj = der.projects;
-        const disp = (der.labels && der.labels.length) ? der.labels : proj;   // Anzeige (Kleinprojekte: Bezeichnung der Montage)
-        let text = '', type = '', conflict = false, title = '', unconfirmed = false, override = false, split = false, extra = '', extraType = '';
+        let disp = (der.labels && der.labels.length) ? der.labels.slice() : proj.slice();   // Anzeige (Kleinprojekte: Bezeichnung der Montage)
+        const ord = (PLAN.dayOrder || {})[key];
+        if (ord && der.labRow) disp.sort((a, b) => { const ia = ord.indexOf(der.labRow[a]), ib = ord.indexOf(der.labRow[b]); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+        let text = '', type = '', conflict = false, title = '', unconfirmed = false, override = false, split = false, extra = '', extraType = '', extraFirst = false;
         const noteAbsence = note && ABSENCE_TYPES.has(note.type);
         if (note && proj.length && !noteAbsence) {
           // Kombinierter Tag: geplanter Einsatz UND manueller Termin bleiben beide bestehen (z. B. nur anteilig).
           type = 'baustelle'; split = disp.length > 1;
-          text = disp.join(' / '); extra = note.text; extraType = note.type;
+          text = disp.join(' / '); extra = note.text; extraType = note.type; extraFirst = note.pos === 'vor';
           if (der.unconfirmed) unconfirmed = true;
           title = 'Geplanter Einsatz: ' + disp.join(', ') + '\n+ Termin: ' + note.text + '\n(gleicher Tag – evtl. nur anteilig; beide bleiben bestehen)';
         } else if (note) {
@@ -2466,8 +2469,9 @@
         if (text) cell.textContent = text;
         if (extra) {
           cell.classList.add('wk-combined');
-          const chip = el('span', 'wk-extra' + (extraType ? ' t-' + extraType : ''), extra);
-          cell.appendChild(chip);
+          const chip = el('span', 'wk-extra' + (extraType ? ' t-' + extraType : ''), (extraFirst ? '1. ' : '2. ') + extra);
+          if (extraFirst) { cell.textContent = ''; cell.appendChild(chip); cell.appendChild(document.createTextNode((disp.length ? '2. ' : '') + text)); }
+          else { cell.textContent = (disp.length ? '1. ' : '') + text; cell.appendChild(chip); }
         }
         if (proj.length && der.addrs && der.addrs.length) title += (title ? '\n' : '') + der.addrs.join('\n');
         // Fahrzeug des Tages (Stammfahrzeug oder gewählt); rot, wenn mehr Personen als Sitze
@@ -2799,6 +2803,11 @@
     wProjects.innerHTML = '';
     wProjectDraft.forEach((entry, i) => {
       const rowEl = el('div', 'w-proj-row');
+      if (wProjectDraft.length > 1) {   // Reihenfolge am Tag
+        const up = el('span', 'w-proj-up', i ? '↑' : (i + 1) + '.'); up.title = i ? 'nach vorne (früher am Tag)' : 'erster Einsatz des Tages';
+        if (i) up.onclick = () => { const x = wProjectDraft.splice(i, 1)[0]; wProjectDraft.splice(i - 1, 0, x); renderProjRows(); };
+        rowEl.appendChild(up);
+      }
       const psel = document.createElement('select');
       for (const r of projRows()) { const o = el('option', null, r.site ? (r.site + ' · ' + r.label) : r.label); o.value = r.id; psel.appendChild(o); }
       psel.value = entry.rowId; psel.onchange = () => { entry.rowId = psel.value; delete entry.bar; entry.label = ''; setAddr(entry, null); renderProjRows(); };
@@ -2977,6 +2986,7 @@
     // Baustellen vorbelegen: alle abgeleiteten Projekte des Tages (mehrere möglich), je mit Gewerk – IMMER,
     // damit ein geplanter Einsatz auch dann bearbeitbar ist, wenn zusätzlich eine Notiz auf dem Tag liegt.
     wProjectDraft = dayEntries(person, ms, curCellIsBl);
+    { const ord = (PLAN.dayOrder || {})[key]; if (ord) wProjectDraft.sort((a, b) => { const ia = ord.indexOf(a.rowId), ib = ord.indexOf(b.rowId); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }); }
     renderProjRows();
     let wsv = document.getElementById('w-svc');
     if (!wsv) { wsv = el('div', 'w-svc'); wsv.id = 'w-svc'; document.getElementById('w-note-fields').before(wsv); }
@@ -3010,6 +3020,8 @@
     curCellCtx.nightInit = document.getElementById('w-night').checked;
     const blank = !note && !der.projects.length && !der.urlaub;
     wText.value = note ? note.text : (blank ? (CELL_TYPE_TEXT[wType.value] || '') : '');
+    S('w-pos').value = note && note.pos === 'vor' ? 'vor' : 'nach';
+    curCellCtx.order = (PLAN.dayOrder || {})[key] || null;
     // Löschen anzeigen, wenn es eine manuelle Notiz ODER einen Zeitplan-Einsatz zum Entfernen gibt
     document.getElementById('w-delete').style.display = (assignments[key] || der.projects.length) ? '' : 'none';
     document.getElementById('w-paste').hidden = !(clip && clip.kind === 'cell');   // Einfügen nur, wenn eine Zelle kopiert wurde
@@ -3050,12 +3062,14 @@
     for (const t of renamed) parts.push(t);
     if (wProjectDraft.length) parts.push((curCellIsBl ? 'Bauleitung: ' : 'Einsatz: ') + [...new Set(wProjectDraft.map(e => { const r = projRows().find(x => x.id === e.rowId); return r ? ((isKleinRow(r) && (e.label || '').trim()) || (r.site ? r.site + ' · ' + r.label : r.label)) + (e.gewerk && TRADES()[e.gewerk] ? ' (' + TRADES()[e.gewerk].label + ')' : '') : '?'; }))].join(', '));
     else if (curCellCtx.projects.length) parts.push(curCellIsBl ? 'Bauleitung entfernt' : 'Einsatz entfernt');
+    { const ids = [...new Set(wProjectDraft.map(e => e.rowId))]; PLAN.dayOrder = PLAN.dayOrder || {};
+      if (ids.length > 1) PLAN.dayOrder[curCell] = ids; else delete PLAN.dayOrder[curCell]; }
     // 2) Manueller Termin/Notiz – UNABHÄNGIG vom Einsatz (beide können nebeneinander stehen).
     //    Reinen Auto-Standardtext (z. B. „Montage") NICHT als Notiz neben einer Baustelle speichern.
     let text = wText.value.trim();
-    if (wProjectDraft.length && CELL_TYPE_TEXT_SET.has(text)) text = '';
+    if (wProjectDraft.length && wType.value === CELL_TYPE_DEFAULT && text === CELL_TYPE_TEXT[CELL_TYPE_DEFAULT]) text = '';   // nur der unveränderte Vorschlag „Montage" neben einer Baustelle
     if (!text) { if (assignments[curCell] && assignments[curCell].type !== 'baustelle') parts.push('Notiz entfernt'); delete assignments[curCell]; }
-    else { assignments[curCell] = { text, type: wType.value, auto: false }; parts.push('Termin: „' + text + '"'); }
+    else { assignments[curCell] = Object.assign({ text, type: wType.value, auto: false }, wProjectDraft.length && S('w-pos').value === 'vor' ? { pos: 'vor' } : {}); parts.push('Termin: „' + text + '"' + (assignments[curCell].pos ? ' (vor dem Einsatz)' : '')); }
     // 3) Fahrzeug des Tages – nur wenn die Auswahl aktiv geändert wurde
     const carOld = (PLAN.cars || {})[curCell] || '', carVal = document.getElementById('w-car').value;
     if (carVal !== curCellCtx.carInit) setCar(curCellCtx.pid, curCellCtx.dISO, carVal, weekDerived());
@@ -3082,7 +3096,7 @@
   document.getElementById('w-week').onclick = () => {
     if (!curCellCtx) return;
     let text = wText.value.trim();
-    if (wProjectDraft.length && CELL_TYPE_TEXT_SET.has(text)) text = '';   // Auto-Standardtext nicht mitschreiben
+    if (wProjectDraft.length && wType.value === CELL_TYPE_DEFAULT && text === CELL_TYPE_TEXT[CELL_TYPE_DEFAULT]) text = '';   // Auto-Standardtext nicht mitschreiben
     if (!wProjectDraft.length && !text) { alert('Bitte zuerst einen Text eingeben oder ein Projekt wählen, das auf die ganze Woche übertragen werden soll.'); return; }
     if (kleinLabelMissing()) return;
     const carVal = document.getElementById('w-car').value, carChanged = carVal !== curCellCtx.carInit;
@@ -3118,7 +3132,7 @@
     clip = {
       kind: 'cell',
       projects: wProjectDraft.map(e => { const c = { rowId: e.rowId, gewerk: e.gewerk, label: e.label || '' }; if (e.bl) c.bl = true; if (e.task) c.task = e.task; for (const k of ADDR_KEYS) if (k in e) c[k] = e[k]; return c; }),
-      note: text ? { text, type: wType.value } : null,
+      note: text ? Object.assign({ text, type: wType.value }, S('w-pos').value === 'vor' ? { pos: 'vor' } : {}) : null,
       car: document.getElementById('w-car').value !== curCellCtx.carInit ? document.getElementById('w-car').value : null,
       night: document.getElementById('w-night').checked,
     };
@@ -3132,7 +3146,7 @@
     renderProjRows();
     if (clip.car != null) document.getElementById('w-car').value = clip.car;
     if (clip.night != null) document.getElementById('w-night').checked = !!clip.night;
-    if (clip.note) { wText.value = clip.note.text; wType.value = clip.note.type; }
+    if (clip.note) { wText.value = clip.note.text; wType.value = clip.note.type; S('w-pos').value = clip.note.pos === 'vor' ? 'vor' : 'nach'; }
     else { wText.value = ''; }
     document.getElementById('w-save').click();
   };
