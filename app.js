@@ -2960,6 +2960,13 @@
     const cur = wText.value.trim();
     if (!cur || CELL_TYPE_TEXT_SET.has(cur)) wText.value = CELL_TYPE_TEXT[wType.value] || '';
   });
+  // Text getippt → passenden Typ (Farbe) mit auswählen, z. B. „Kundendienst Bamberg" → Kundendienst, „Wartung …" → Kundendienst
+  const TYPE_WORDS = [[/^(kundendienst|wartung|reparatur|störung|service)/i, 'kundendienst'], [/^(ibn|inbetriebnahme|einweisung)/i, 'ibn'], [/^(büro|buero|office|schulung)/i, 'buero'],
+    [/^bauleitung/i, 'bauleitung'], [/^(n\.?\s?v\.?|krank)/i, 'nv'], [/^(frei|urlaub)/i, 'urlaub'], [/^(montage|demontage)/i, 'montage']];
+  wText.addEventListener('input', () => {
+    const t = wText.value.trim(), hit = TYPE_WORDS.find(([re]) => re.test(t));
+    if (hit && CELL_TYPES[hit[1]]) wType.value = hit[1];
+  });
   // Alle Einsätze einer Person an einem Tag – je Montagefenster und Gewerk ein Eintrag (mit Verweis aufs Fenster),
   // damit Bereiche einer Baustelle, mehrere Gewerke und Kleinprojekte beim Speichern erhalten bleiben.
   function dayEntries(person, ms, isBl) {

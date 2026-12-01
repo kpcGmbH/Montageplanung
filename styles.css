@@ -120,7 +120,7 @@ a.btn { text-decoration: none; display: inline-block; color: var(--ink); }
 .w-proj-del { flex: 0 0 auto; cursor: pointer; color: #c0271c; font-weight: 700; padding: 0 5px; }
 .w-proj-ti { flex: 0 0 auto; cursor: pointer; color: var(--copper); font-size: 15px; padding: 0 3px; opacity: .75; }
 .w-proj-ti:hover { opacity: 1; }
-#woverlay .dialog-actions { flex-wrap: wrap; }
+#woverlay .dialog-actions { flex-wrap: wrap; position: sticky; bottom: -16px; background: #fff; padding: 8px 0 4px; margin-bottom: -4px; border-top: 1px solid var(--line); z-index: 2; }   /* Speichern immer sichtbar */
 .w-proj-label { margin: -2px 0 0; }
 .w-proj-addr { display: flex; gap: 6px; margin-bottom: 4px; }
 .w-proj-addr input { min-width: 0; flex: 2 1 0; }
