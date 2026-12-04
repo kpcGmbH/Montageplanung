@@ -44,7 +44,7 @@
   // ---- Persistenz (Gruppen/Zeilen + Monteure-Team) ----
   function snapshot() {
     const groups = PLAN.groups.map(g => ({ name: g.name, rows: g.rows.map(r => ({ id: r.id, label: r.label, site: r.site, nummer: r.nummer, ort: r.ort, name: r.name, strasse: r.strasse, plz: r.plz, ti: r.ti, archived: r.archived, capRole: r.capRole, bars: r.bars })) }));
-    return { groups, team: PLAN.team, assignments, vehicles: (PLAN.vehicles || []), cars: (PLAN.cars || {}), nights: (PLAN.nights || {}), dayOrder: (PLAN.dayOrder || {}), changelog: (PLAN.changelog || []) };
+    return { groups, team: PLAN.team, assignments, vehicles: (PLAN.vehicles || []), cars: (PLAN.cars || {}), nights: (PLAN.nights || {}), flex: (PLAN.flex || {}), dayOrder: (PLAN.dayOrder || {}), changelog: (PLAN.changelog || []) };
   }
   function applySnapshot(data) {
     if (data && Array.isArray(data.groups) && data.groups.length) PLAN.groups = data.groups;
@@ -56,6 +56,7 @@
     for (const v of (PLAN.vehicles || [])) if (v.name === 'KP-190') v.name = 'KP-170';   // Korrektur: das Fahrzeug heißt KP-170 (ID bleibt, damit Zuordnungen gelten)
     if (data && data.cars && typeof data.cars === 'object') PLAN.cars = data.cars; else PLAN.cars = PLAN.cars || {};
     if (data && data.nights && typeof data.nights === 'object') PLAN.nights = data.nights; else PLAN.nights = PLAN.nights || {};
+    if (data && data.flex && typeof data.flex === 'object') PLAN.flex = data.flex; else PLAN.flex = PLAN.flex || {};
     if (data && data.dayOrder && typeof data.dayOrder === 'object') PLAN.dayOrder = data.dayOrder; else PLAN.dayOrder = PLAN.dayOrder || {};
     // Changelog (Änderungsverlauf) – geteilt über den 3-Wege-Merge (Array-Vereinigung über id)
     if (data && Array.isArray(data.changelog)) PLAN.changelog = data.changelog;
@@ -643,6 +644,7 @@
     for (const k of Object.keys(assignments)) if (k.startsWith(pre)) delete assignments[k];
     for (const k of Object.keys(PLAN.cars || {})) if (k.startsWith(pre)) delete PLAN.cars[k];
     for (const k of Object.keys(PLAN.nights || {})) if (k.startsWith(pre)) delete PLAN.nights[k];
+    for (const k of Object.keys(PLAN.flex || {})) if (k.startsWith(pre)) delete PLAN.flex[k];
     let kdChanged = false;
     for (const sv of kdData) for (const t of (sv.termine || [])) if ((t.wer || []).includes(id)) { t.wer = t.wer.filter(x => x !== id); kdChanged = true; }
     if (kdChanged) kdSave();
@@ -1987,6 +1989,8 @@
   // ---- Übernachtungen: Nacht NACH einem Tag, je Person ----
   // Vorgabe aus der Phase („mit Übernachtung": jede Nacht, auf die ein weiterer Einsatztag der Person folgt),
   // in der Woche je Person/Tag überschreibbar: PLAN.nights['pid|Datum'] = 1 (ja) / 0 (nein).
+  const isFlex = (key) => !!(PLAN.flex || {})[key];
+  function setFlex(key, on) { PLAN.flex = PLAN.flex || {}; if (on) PLAN.flex[key] = 1; else delete PLAN.flex[key]; }
   function effNight(key, der) {
     const x = (PLAN.nights || {})[key];
     return x === 1 ? true : x === 0 ? false : !!(der && der.nightDef);
@@ -2482,9 +2486,13 @@
         }
         const night = effNight(key, der) && (proj.length || (note && !noteAbsence));
         if (night) title += (title ? '\n' : '') + '🌙 Übernachtung nach diesem Tag' + (der.hotel ? ' · ' + der.hotel : '');
+        const flex = isFlex(key) && !!(text || proj.length);
+        if (flex) title = '⏳ Termin noch variabel (Tag nicht fix)' + (title ? '\n' + title : '');
         if (title) cell.title = title;
+        if (flex) cell.classList.add('wk-flex');
         // Marken am rechten Zellenrand: 🌙 Übernachtung · Fahrzeug · ✉
         const badges = el('span', 'wk-badges');
+        if (flex) badges.appendChild(el('span', 'wk-flex-badge', '⏳'));
         if (night) badges.appendChild(el('span', 'wk-night', '🌙'));
         if (veh) badges.appendChild(el('span', 'wk-car' + ((occByDay[i][veh.id] || []).length > (+veh.seats || 0) ? ' over' : ''), veh.name));
         // ✉ Termineinladung direkt aus der Zelle: für das Gewerk, in dem die Person an dem Tag eingeplant ist
@@ -2509,7 +2517,7 @@
         }
         if (badges.childNodes.length) {
           cell.classList.add('wk-has-badges');
-          cell.style.paddingRight = (8 + (night ? 18 : 0) + (veh ? 46 : 0) + (badges.querySelector('.wk-cell-ti') ? 16 : 0)) + 'px';
+          cell.style.paddingRight = (8 + (flex ? 18 : 0) + (night ? 18 : 0) + (veh ? 46 : 0) + (badges.querySelector('.wk-cell-ti') ? 16 : 0)) + 'px';
           cell.appendChild(badges);
         }
         // Baustellen-Einsatz (aus dem Zeitplan) lässt sich taggenau auf eine andere Person/einen anderen Tag ziehen
@@ -2618,7 +2626,7 @@
         const text = [...e.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join('').trim();
         const ex = e.querySelector('.wk-extra'), car = e.querySelector('.wk-car');
         cells.push({ text, extra: ex ? ex.textContent : '', car: car ? car.textContent : '', carOver: !!(car && car.classList.contains('over')), night: !!e.querySelector('.wk-night'),
-          bg: unconf ? '#fdecd9' : (e.classList.contains('wk-split') ? '#e6f0fb' : cs.backgroundColor), fg: unconf ? '#6b3e00' : cs.color, unconf, bold: +cs.fontWeight >= 600 });
+          flex: e.classList.contains('wk-flex'), bg: unconf ? '#fdecd9' : (e.classList.contains('wk-split') ? '#e6f0fb' : cs.backgroundColor), fg: unconf ? '#6b3e00' : cs.color, unconf, bold: +cs.fontWeight >= 600 });
       }
       rows.push({ name: n.querySelector('.wk-person-name').textContent, extern: n.classList.contains('extern'),
         tags: [...n.querySelectorAll('.trade-tag')].map(t => ({ t: t.textContent, c: t.style.background || '#888' })), cells });
@@ -2667,6 +2675,7 @@
         const c = r.cells[i] || {}, x = PAD + W_NAME + i * W_DAY;
         g.fillStyle = (c.text || c.extra) ? (c.bg && c.bg !== 'rgba(0, 0, 0, 0)' ? c.bg : '#fff') : (i >= 5 ? '#f6f8fa' : '#fff');
         g.fillRect(x, ry, W_DAY, H_ROW);
+        if (c.flex) { g.save(); g.strokeStyle = '#8a6a00'; g.setLineDash([5, 3]); g.lineWidth = 1.5; g.strokeRect(x + 2, ry + 2, W_DAY - 4, H_ROW - 4); g.restore(); if (c.text) c.text = '⏳ ' + c.text; }
         if (c.unconf) { g.save(); g.strokeStyle = '#ec8a2b'; g.setLineDash([4, 3]); g.lineWidth = 1.2; g.strokeRect(x + 2, ry + 2, W_DAY - 4, H_ROW - 4); g.restore(); }
         let right = x + W_DAY - 6;
         if (c.car) {
@@ -3025,6 +3034,7 @@
     document.getElementById('w-car-wrap').style.display = vehicles().length ? '' : 'none';
     document.getElementById('w-night').checked = effNight(key, allDer[key]);
     curCellCtx.nightInit = document.getElementById('w-night').checked;
+    document.getElementById('w-flex').checked = isFlex(key);
     const blank = !note && !der.projects.length && !der.urlaub;
     wText.value = note ? note.text : (blank ? (CELL_TYPE_TEXT[wType.value] || '') : '');
     S('w-pos').value = note && note.pos === 'vor' ? 'vor' : 'nach';
@@ -3087,13 +3097,14 @@
     let nNew = nOld;
     if (document.getElementById('w-night').checked !== curCellCtx.nightInit) { nNew = document.getElementById('w-night').checked; setNight(curCell, nNew, weekDerived()[curCell]); }
     if (nNew !== nOld) parts.push(nNew ? 'Übernachtung' : 'keine Übernachtung');
+    { const fOld = isFlex(curCell), fNew = document.getElementById('w-flex').checked && !!(wProjectDraft.length || text); setFlex(curCell, fNew); if (fOld !== fNew) parts.push(fNew ? 'Termin variabel' : 'Termin fix'); }
     if (carNew !== carOld) parts.push('Fahrzeug: ' + (carNew === 'none' ? 'keines' : carNew ? (vehById(carNew) || {}).name : 'Stammfahrzeug'));
     logChange(`${who} am ${day} – ${parts.length ? parts.join(' · ') : 'keine Änderung'}`, 'woche');
   }
   document.getElementById('w-delete').onclick = () => {
     const who = cellPersonName(), day = curCellCtx ? fmt(parse(curCellCtx.dISO)) : '';
     historyBatch(() => {
-      if (curCell) { delete assignments[curCell]; if (PLAN.cars) delete PLAN.cars[curCell]; if (PLAN.nights) delete PLAN.nights[curCell]; }
+      if (curCell) { delete assignments[curCell]; if (PLAN.cars) delete PLAN.cars[curCell]; if (PLAN.nights) delete PLAN.nights[curCell]; if (PLAN.flex) delete PLAN.flex[curCell]; }
       // Zeitplan-Einsatz dieses Tages ebenfalls entfernen (schreibt in die Phasen zurück)
       if (curCellCtx && curCellCtx.projects.length) removePersonDay(curCellCtx.pid, curCellCtx.dISO, curCellCtx.projects);
       logChange(`Eintrag gelöscht (${who}, ${day})`, 'woche');
@@ -3126,6 +3137,7 @@
     for (const i of nightDays) {
       const iso = isoStr(addDays(selMonday, i)), k = akey(curCellCtx.pid, iso);
       if (nOn !== curCellCtx.nightInit) setNight(k, i < 4 && nOn, derW[k]);   // nur wenn das Häkchen aktiv geändert wurde
+      setFlex(k, document.getElementById('w-flex').checked);
       if (carChanged) setCar(curCellCtx.pid, iso, carVal, derW);
     }
     const who = cellPersonName();
@@ -3143,6 +3155,7 @@
       note: text ? Object.assign({ text, type: wType.value }, S('w-pos').value === 'vor' ? { pos: 'vor' } : {}) : null,
       car: document.getElementById('w-car').value !== curCellCtx.carInit ? document.getElementById('w-car').value : null,
       night: document.getElementById('w-night').checked,
+      flex: document.getElementById('w-flex').checked,
     };
     toast('Eintrag kopiert – Zielzelle öffnen und „Einfügen"');
     closeCellEditor();
@@ -3154,6 +3167,7 @@
     renderProjRows();
     if (clip.car != null) document.getElementById('w-car').value = clip.car;
     if (clip.night != null) document.getElementById('w-night').checked = !!clip.night;
+    if (clip.flex != null) document.getElementById('w-flex').checked = !!clip.flex;
     if (clip.note) { wText.value = clip.note.text; wType.value = clip.note.type; S('w-pos').value = clip.note.pos === 'vor' ? 'vor' : 'nach'; }
     else { wText.value = ''; }
     document.getElementById('w-save').click();

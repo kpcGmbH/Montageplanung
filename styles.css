@@ -786,3 +786,7 @@ a.btn { text-decoration: none; display: inline-block; color: var(--ink); }
 .f-bl-warn { color: #a35a00; }
 .svc-st.st-abhaken { background: #f6dcd8; color: #a12b1e; }
 .w-proj-up { flex: 0 0 auto; width: 20px; text-align: center; cursor: pointer; color: var(--copper-dark); font-weight: 700; }
+
+/* Woche: Termin noch variabel */
+.wk-cell.wk-flex { outline: 2px dashed #8a6a00; outline-offset: -3px; font-style: italic; }
+.wk-flex-badge { font-size: 11px; line-height: 1; }

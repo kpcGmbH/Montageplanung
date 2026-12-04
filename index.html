@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Montageplanung – Zeitplan</title>
-  <link rel="stylesheet" href="styles.css?v=133">
+  <link rel="stylesheet" href="styles.css?v=134">
 </head>
 <body>
   <!-- Login-Gate: App erst nach Microsoft-Anmeldung sichtbar (keine Demodaten) -->
@@ -84,7 +84,7 @@
       <span id="wkLabel" class="wk-label"></span>
       <button id="wkToday" class="btn">Diese Woche</button>
       <button id="wkShot" class="btn" title="Wochenplan nur der Monteure als Bild – zum Kopieren oder Speichern">📷 Monteure als Bild</button>
-      <span class="wk-hint">Einsatz auf anderen Tag ziehen = ganzer Einsatz verschiebt sich (wirkt im Zeitplan) · auf andere Person ziehen = Übergabe · orange gestreift = unbestätigt · Büro/n.v. per Palette →</span>
+      <span class="wk-hint">Einsatz auf anderen Tag ziehen = ganzer Einsatz verschiebt sich (wirkt im Zeitplan) · auf andere Person ziehen = Übergabe · orange gestreift = unbestätigt · ⏳ gestrichelt = Termin variabel · Büro/n.v. per Palette →</span>
       <div id="wkPalette" class="wk-palette"></div>
     </div>
     <div id="viewport" class="viewport"></div>
@@ -127,6 +127,7 @@
         <select id="w-car"></select>
       </label>
       <label class="w-check"><input id="w-night" type="checkbox"> 🌙 Übernachtung nach diesem Tag</label>
+      <label class="w-check" title="Der Tag steht noch nicht fest – wird in der Woche gestrichelt mit ⏳ angezeigt"><input id="w-flex" type="checkbox"> ⏳ Termin noch variabel (Tag nicht fix)</label>
       <div class="dialog-actions">
         <button id="w-delete" class="btn danger">Löschen</button>
         <button id="w-week" class="btn" title="Diesen Eintrag auf alle Werktage (Mo–Fr) dieser Person übertragen">Ganze Woche</button>
@@ -362,8 +363,8 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.4/lib/msal-browser.min.js"></script>
-  <script src="data.js?v=133"></script>
-  <script src="cloud.js?v=133"></script>
-  <script src="app.js?v=133"></script>
+  <script src="data.js?v=134"></script>
+  <script src="cloud.js?v=134"></script>
+  <script src="app.js?v=134"></script>
 </body>
 </html>
