@@ -551,7 +551,7 @@ a.btn { text-decoration: none; display: inline-block; color: var(--ink); }
 .m-item { display: flex; flex-direction: column; gap: 5px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .m-row1 { display: flex; gap: 8px; align-items: center; }
 .m-item input[type="text"] { flex: 1; }
-.m-item select { width: 150px; }
+.m-item select { width: 180px; }
 .m-size { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #6b7177; white-space: nowrap; }
 .m-size input { width: 46px; }
 .m-item .m-del { color: #c0392b; cursor: pointer; padding: 4px 6px; border-radius: 4px; font-size: 12px; }

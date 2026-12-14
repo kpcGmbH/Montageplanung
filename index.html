@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Montageplanung – Zeitplan</title>
-  <link rel="stylesheet" href="styles.css?v=136">
+  <link rel="stylesheet" href="styles.css?v=137">
 </head>
 <body>
   <!-- Login-Gate: App erst nach Microsoft-Anmeldung sichtbar (keine Demodaten) -->
@@ -158,7 +158,8 @@
       <div id="r-trades-wrap" hidden>
         <label class="res-subrole">Typ
           <select id="r-monteur-type">
-            <option value="intern">intern (fest)</option>
+            <option value="intern">intern (eigene Leute)</option>
+            <option value="fest">extern, fest im Einsatz</option>
             <option value="extern">extern (zubuchbar)</option>
           </select>
         </label>
@@ -372,8 +373,8 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.4/lib/msal-browser.min.js"></script>
-  <script src="data.js?v=136"></script>
-  <script src="cloud.js?v=136"></script>
-  <script src="app.js?v=136"></script>
+  <script src="data.js?v=137"></script>
+  <script src="cloud.js?v=137"></script>
+  <script src="app.js?v=137"></script>
 </body>
 </html>

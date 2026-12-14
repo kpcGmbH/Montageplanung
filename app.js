@@ -27,8 +27,12 @@
   const startMs = parse(PLAN.rangeStart);
   const endMs = Math.max(parse(PLAN.rangeEnd), addDays(todayMs(), 548));   // Zeitraum wächst mit (sonst Einsätze ab Ende auf den letzten Tag gequetscht)
   const totalDays = dayIndex(endMs, startMs) + 1;
-  const internCount = () => PLAN.team.filter(m => m.type === 'intern').length;
+  // Arten: 'intern' (eigene Leute), 'fest' (extern, aber fest im Einsatz – verhält sich wie intern,
+  // ist nur als extern gekennzeichnet und nicht in Timebutler), 'extern' (zubuchbar, nur mit Buchung verfügbar)
+  const internCount = () => PLAN.team.filter(m => m.type !== 'extern').length;   // intern + fest = Basis-Kapazität
   const externCount = () => PLAN.team.filter(m => m.type === 'extern').length;
+  const isExtTag = (m) => !!m && (m.type === 'extern' || m.type === 'fest');      // „(ext)" anzeigen
+  const isOwnStaff = (m) => !!m && m.type !== 'extern' && m.type !== 'fest';      // eigene Mitarbeiter (Timebutler)
 
   let dayWidth = 18;
   let filter = '';
@@ -377,7 +381,7 @@
   const TB_PSEUDO = { tb: true };   // Platzhalter-„Fenster" für die Doppelbuchungsprüfung
   // Personen mit möglicher Timebutler-Zuordnung: interne Monteure (name) und Bauleiter (Zeilen, label)
   const tbBlRows = () => { const g = PLAN.groups.find(x => x.name === 'Bauleiter'); return g ? g.rows : []; };
-  const tbPeople = () => PLAN.team.filter(m => m.type !== 'extern').concat(tbBlRows());
+  const tbPeople = () => PLAN.team.filter(isOwnStaff).concat(tbBlRows());
   const tbPersonName = (p) => p.name != null ? p.name : (p.label || '');
   function tbIndex() {
     const sig = (tbData && tbData.updated || '') + '§' + tbPeople().map(m => m.id + ':' + (m.tb || '')).join(',');
@@ -400,7 +404,7 @@
   const tbDay = (pid, iso) => { const d = tbIndex()[pid]; return (d && d[iso]) || ''; };
   // zusammenhängende Zeiträume je Monteur (für Zeitplan und Kapazität)
   function tbRanges(m) {
-    if (!m || m.type === 'extern' || !m.tb || !tbData || !tbData.abs || !tbData.abs[m.tb]) return [];
+    if (!m || (m.type && !isOwnStaff(m)) || !m.tb || !tbData || !tbData.abs || !tbData.abs[m.tb]) return [];
     return tbData.abs[m.tb].map(([s, e, h]) => ({ start: s, end: e, half: h || '' }));
   }
   const TB_HALF = { vm: 'vormittags', nm: 'nachmittags' };
@@ -477,7 +481,7 @@
   function tbStatusText() {
     if (!tbData || !tbData.updated) return 'Noch kein Timebutler-Stand importiert.';
     const d = new Date(tbData.updated), age = Math.floor((Date.now() - d.getTime()) / 86400000);
-    const n = PLAN.team.filter(m => m.type !== 'extern' && m.tb).length, nb = tbBlRows().filter(r => r.tb).length;
+    const n = PLAN.team.filter(m => isOwnStaff(m) && m.tb).length, nb = tbBlRows().filter(r => r.tb).length;
     return 'Stand ' + d.toLocaleDateString('de-DE') + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
       + (tbData.by ? ' (' + String(tbData.by).split('@')[0] + ')' : '') + ' · zugeordnet: ' + n + ' Monteur' + (n === 1 ? '' : 'e') + ', ' + nb + ' Bauleiter'
       + (age >= 7 ? ' · ⚠ ' + age + ' Tage alt' : '');
@@ -1011,7 +1015,8 @@
         : (isResources && row.capRole === 'none') ? '  ⓘ keine Kapazität' : '';
       const label = el('div', 'label', row.label); label.title = row.label + roleTag + '  (Doppelklick: bearbeiten)';
       if (isResources && row.capRole === 'none') label.classList.add('row-info');
-      if (row.capRole === 'extern') label.classList.add('res-extern');
+      if (row.capRole === 'extern' || row._fest) label.classList.add('res-extern');
+      if (row._fest) label.title = row.label + '  ⟂ extern, fest im Einsatz  (Doppelklick: bearbeiten)';
       if (indent) label.classList.add('area');
       if (isTeam) {
         label.classList.add('editable');
@@ -1179,7 +1184,7 @@
       // Team-Zeilen (nur bei Ressourcen) einmal aufbauen – auch für die Anzahl im Kopf
       const teamRows = isRes ? PLAN.team.map(m => ({
         _member: m, id: 'mon-' + m.id, label: m.name || '(ohne Name)',
-        capRole: m.type === 'extern' ? 'extern' : 'monteur',
+        capRole: m.type === 'extern' ? 'extern' : 'monteur', _fest: m.type === 'fest',
         bars: (m.bars = m.bars || [])
       })).filter(matches) : [];
       const collapsible = (group.name === 'Ressourcen / Monteure' || group.name === 'Bauleiter');
@@ -1485,7 +1490,7 @@
             const n = new Set(ph.assigned.map(idOf)).size;
             if (n > (+ph.count || 0)) { ph.count = n; cnt.value = ph.count; }
           };
-          const span = el('span', m.type === 'extern' ? 'ext' : null, m.name + (m.type === 'extern' ? ' (ext)' : ''));
+          const span = el('span', isExtTag(m) ? 'ext' : null, m.name + (isExtTag(m) ? ' (ext)' : ''));
           lab.appendChild(cb); lab.appendChild(span); lab.appendChild(tradeTags(m.trades));
           if (partDays) {
             const txt = partDays.length ? 'nur ' + partDays.slice(0, 4).map(x => WD_SHORT[new Date(x).getUTCDay()] + ' ' + fmt(x).slice(0, 6)).join(', ') + (partDays.length > 4 ? ' …' : '') : 'außerhalb des Zeitraums';
@@ -1777,7 +1782,7 @@
     const role = bl ? 'none' : rRole.value;
     // Einzel-Monteur: als echtes Team-Mitglied anlegen (zuweisbar, mit Gewerk) statt als Kapazitätszeile
     if (!curResource && !bl && role === 'teammonteur') {
-      const mtype = document.getElementById('r-monteur-type').value === 'extern' ? 'extern' : 'intern';
+      const mtype = ({ extern: 'extern', fest: 'fest' })[document.getElementById('r-monteur-type').value] || 'intern';
       const member = { id: 't' + Date.now(), name, type: mtype, trades: resTrades.slice() };
       if (mtype === 'extern') member.size = 1;   // Standard-Truppstärke; im Monteure-Dialog anpassbar
       PLAN.team.push(member);
@@ -1819,12 +1824,12 @@
   const moverlay = document.getElementById('moverlay');
   const mList = document.getElementById('m-list');
   function teamCapInfo() {
-    const i = internCount(), x = externCount();
+    const i = internCount(), x = externCount(), f = PLAN.team.filter(m => m.type === 'fest').length;
     const counts = Object.keys(TRADES()).map(k => {
-      const n = PLAN.team.filter(m => m.type === 'intern' && (m.trades || []).includes(k)).length;
+      const n = PLAN.team.filter(m => m.type !== 'extern' && (m.trades || []).includes(k)).length;
       return `${TRADES()[k].label}: ${n}`;
     }).join(' · ');
-    return `Interne Monteure: ${i} · Basis-Kapazität: ${i * 5} MT/Woche · Externe: ${x}`
+    return `Interne Monteure: ${i - f}` + (f ? ` + ${f} extern fest` : '') + ` · Basis-Kapazität: ${i * 5} MT/Woche · Externe (zubuchbar): ${x}`
          + (counts ? `<br><span class="m-cap-sub">Qualifikationen (intern): ${counts}</span>` : '');
   }
   // Auswahlfeld „Name in Timebutler" für einen Monteur bzw. eine Bauleiter-Zeile
@@ -1866,10 +1871,11 @@
         m.name = nn; oldName = nn; save(); render();
       });
       const sel = document.createElement('select');
-      [['intern', 'intern'], ['extern', 'extern (zubuchbar)']].forEach(([v, t]) => {
+      [['intern', 'intern'], ['fest', 'extern, fest im Einsatz'], ['extern', 'extern (zubuchbar)']].forEach(([v, t]) => {
         const o = el('option', null, t); o.value = v; sel.appendChild(o);
       });
-      sel.value = m.type;
+      sel.value = m.type || 'intern';
+      sel.title = 'intern = eigene Leute · extern, fest im Einsatz = wie intern geplant (immer in der Woche, volle Kapazität), aber als extern gekennzeichnet · extern (zubuchbar) = nur in Wochen mit Buchung';
       // Standard-Truppstärke – nur bei Externen
       const sizeWrap = el('label', 'm-size', 'Trupp ');
       sizeWrap.title = 'Standard-Truppstärke (Personen je Buchung) – nur extern';
@@ -1877,15 +1883,19 @@
       sizeInp.addEventListener('input', () => { m.size = Math.max(1, +sizeInp.value || 1); save(); render(); });
       sizeWrap.appendChild(sizeInp);
       sizeWrap.style.display = m.type === 'extern' ? '' : 'none';
+      const TYPE_TXT = { intern: 'intern', fest: 'extern, fest im Einsatz', extern: 'extern (zubuchbar)' };
       sel.addEventListener('change', () => {
-        const toExt = sel.value === 'extern', bars = (m.bars || []).filter(b => b.cat === (toExt ? 'vacation' : 'booking'));
-        if (bars.length && !confirm(`${bars.length} Eintrag/Einträge von „${m.name}" ${toExt ? 'sind Urlaub – sie werden zu Buchungen (erhöhen die Kapazität)' : 'sind Buchungen – sie werden zu Urlaub (verringern die Kapazität)'}. Fortfahren?`)) { sel.value = m.type; return; }
+        // Balken umdeuten nur beim Wechsel zwischen zubuchbar und den anderen (intern/fest: Balken = Urlaub)
+        const wasExt = m.type === 'extern', toExt = sel.value === 'extern';
+        const bars = wasExt === toExt ? [] : (m.bars || []).filter(b => b.cat === (toExt ? 'vacation' : 'booking'));
+        if (bars.length && !confirm(`${bars.length} Eintrag/Einträge von „${m.name}" ${toExt ? 'sind Urlaub – sie werden zu Buchungen (erhöhen die Kapazität)' : 'sind Buchungen – sie werden zu Urlaub bzw. Abwesenheit (verringern die Kapazität)'}. Fortfahren?`)) { sel.value = m.type || 'intern'; return; }
         for (const b of bars) b.cat = toExt ? 'booking' : 'vacation';
         m.type = sel.value;
-        logChange(`Monteur „${m.name}" ist jetzt ${toExt ? 'extern' : 'intern'}`, 'zeitplan');
+        if (!isOwnStaff(m)) delete m.tb;
+        logChange(`Monteur „${m.name}" ist jetzt ${TYPE_TXT[m.type]}`, 'zeitplan');
         if (m.type === 'extern' && !m.size) m.size = 1;
         sizeWrap.style.display = m.type === 'extern' ? '' : 'none';
-        save(); render(); refreshCapInfo();
+        save(); render(); renderTeamList();
       });
       const del = el('span', 'm-del', '✕'); del.title = 'Monteur entfernen';
       del.onclick = () => {
@@ -1899,7 +1909,7 @@
       };
       // Zuordnung zum Namen in Timebutler (nur interne Monteure)
       const tbSel = tbSelect(m, renderTeamList);
-      if (m.type === 'extern') tbSel.style.display = 'none';
+      if (!isOwnStaff(m)) tbSel.style.display = 'none';
       row1.appendChild(name); row1.appendChild(sel); row1.appendChild(sizeWrap); row1.appendChild(del);
 
       const chips = el('div', 'm-trades');
@@ -2246,7 +2256,7 @@
     // Externe nur zeigen, wenn sie in dieser Woche gebucht sind; interne immer.
     const monteure = PLAN.team
       .filter(m => m.type !== 'extern' || bookedThisWeek(m))
-      .map(m => ({ id: m.id, name: m.name, kind: m.type === 'extern' ? 'extern' : 'monteur', trades: m.trades }));
+      .map(m => ({ id: m.id, name: m.name, kind: m.type === 'extern' ? 'extern' : 'monteur', fest: m.type === 'fest', trades: m.trades }));
     const blGroup = PLAN.groups.find(g => g.name === 'Bauleiter');
     const bauleiter = (blGroup ? blGroup.rows : []).map(r => ({ id: r.id, name: r.label, kind: 'bauleiter' }));
     return monteure.concat(bauleiter);
@@ -2458,7 +2468,7 @@
       const stt = der[akey(m.id, dISO)] || { projects: [], urlaub: false };
       const busy = stt.urlaub ? (stt.tb ? 'abwesend (Timebutler)' : 'Urlaub') : ((stt.labels || []).length ? stt.labels.join(', ') : '');
       const b = el('button', 'need-menu-item' + (busy ? ' busy' : ''));
-      b.appendChild(el('span', null, m.name + (m.type === 'extern' ? ' (ext)' : '')));
+      b.appendChild(el('span', null, m.name + (isExtTag(m) ? ' (ext)' : '')));
       if (busy) b.appendChild(el('span', 'need-menu-busy', busy));
       b.onclick = () => {
         const useTrade = trade || firstTradeOf(m);            // leerer Bedarf → Gewerk des Monteurs
@@ -2653,13 +2663,13 @@
           : addSection('mont', 'Monteure (' + (people.length - nBl) + ')', 'wk-sep-mont');
       }
       if (!secOpen) continue;
-      const nameCell = el('div', 'wk-name wk-person' + (p.kind === 'extern' ? ' extern' : ''));
+      const nameCell = el('div', 'wk-name wk-person' + (p.kind === 'extern' || p.fest ? ' extern' : ''));
       nameCell.dataset.kind = p.kind;
       nameCell.appendChild(el('span', 'wk-person-name', p.name));
       // Gewerke des Monteurs als farbige Kürzel – hilft beim Besetzen von offenem Bedarf
       const ptr = (p.trades || []).filter(k => TRADES()[k]);
       if (ptr.length) nameCell.appendChild(tradeTags(ptr));
-      nameCell.title = p.name + (p.kind === 'extern' ? ' (extern)' : '') + (ptr.length ? '\nGewerke: ' + ptr.map(k => TRADES()[k].label).join(', ') : '') + '\nRechtsklick: Woche kopieren / einfügen';
+      nameCell.title = p.name + (p.kind === 'extern' ? ' (extern)' : p.fest ? ' (extern, fest im Einsatz)' : '') + (ptr.length ? '\nGewerke: ' + ptr.map(k => TRADES()[k].label).join(', ') : '') + '\nRechtsklick: Woche kopieren / einfügen';
       nameCell.addEventListener('contextmenu', (e) => { e.preventDefault(); openPersonMenu(e.clientX, e.clientY, p); });
       grid.appendChild(nameCell);
       dates.forEach((ms, i) => {
