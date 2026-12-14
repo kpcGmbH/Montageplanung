@@ -375,14 +375,17 @@
   let tbData = null;            // { updated, by, names: [...], abs: { name: [[start, end, 'vm'|'nm'|''], …] } }
   let tbIdx = null, tbSig = '';
   const TB_PSEUDO = { tb: true };   // Platzhalter-„Fenster" für die Doppelbuchungsprüfung
-  const tbMember = (pid) => PLAN.team.find(t => t.id === pid);
+  // Personen mit möglicher Timebutler-Zuordnung: interne Monteure (name) und Bauleiter (Zeilen, label)
+  const tbBlRows = () => { const g = PLAN.groups.find(x => x.name === 'Bauleiter'); return g ? g.rows : []; };
+  const tbPeople = () => PLAN.team.filter(m => m.type !== 'extern').concat(tbBlRows());
+  const tbPersonName = (p) => p.name != null ? p.name : (p.label || '');
   function tbIndex() {
-    const sig = (tbData && tbData.updated || '') + '§' + PLAN.team.map(m => m.id + ':' + (m.type === 'extern' ? '' : (m.tb || ''))).join(',');
+    const sig = (tbData && tbData.updated || '') + '§' + tbPeople().map(m => m.id + ':' + (m.tb || '')).join(',');
     if (tbIdx && sig === tbSig) return tbIdx;
     tbSig = sig; tbIdx = {};
     const abs = (tbData && tbData.abs) || {};
-    for (const m of PLAN.team) {
-      if (m.type === 'extern' || !m.tb || !abs[m.tb]) continue;
+    for (const m of tbPeople()) {
+      if (!m.tb || !abs[m.tb]) continue;
       const days = tbIdx[m.id] = {};
       for (const [s, e, h] of abs[m.tb]) {
         for (let ms = parse(s); ms <= parse(e); ms = addDays(ms, 1)) {
@@ -429,7 +432,7 @@
   const tbNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
   // Vorschlag für die Zuordnung: gleicher Name, sonst eindeutiger Vor- bzw. Nachname
   function tbGuess(m, names, taken) {
-    const n = tbNorm(m.name); if (!n) return '';
+    const n = tbNorm(tbPersonName(m)); if (!n) return '';
     const free = names.filter(x => !taken.has(x));
     const exact = free.filter(x => tbNorm(x) === n); if (exact.length === 1) return exact[0];
     const words = n.split(' ');
@@ -448,12 +451,12 @@
     const evs = tbParseIcs(text);
     if (!evs.length) { alert('In der Datei wurden keine Abwesenheiten gefunden. Ist es der Timebutler-Kalenderexport (.ics)?'); return false; }
     const names = [...new Set(evs.map(e => e.name))].sort((a, b) => a.localeCompare(b, 'de'));
-    const taken = new Set(PLAN.team.map(m => m.tb).filter(Boolean));
+    const taken = new Set(tbPeople().map(m => m.tb).filter(Boolean));
     const guessed = [];
-    for (const m of PLAN.team) {
-      if (m.type === 'extern' || m.tb) continue;
+    for (const m of tbPeople()) {
+      if (m.tb) continue;
       const g = tbGuess(m, names, taken);
-      if (g) { m.tb = g; taken.add(g); guessed.push(m.name + ' = ' + g); }
+      if (g) { m.tb = g; taken.add(g); guessed.push(tbPersonName(m) + ' = ' + g); }
     }
     if (guessed.length) { logChange('Timebutler-Zuordnung ergänzt: ' + guessed.join(', '), 'zeitplan'); save(); }
     const from = isoStr(addDays(todayMs(), -62));
@@ -468,15 +471,15 @@
     else localStorage.setItem(TB_LOCAL, JSON.stringify(data));
     tbData = data; tbIdx = null;
     const n = Object.keys(abs).length;
-    toast('Timebutler übernommen: ' + n + ' Monteur' + (n === 1 ? '' : 'e') + (guessed.length ? ' · neu zugeordnet: ' + guessed.length : ''));
+    toast('Timebutler übernommen: ' + n + ' Person' + (n === 1 ? '' : 'en') + (guessed.length ? ' · neu zugeordnet: ' + guessed.length : ''));
     return true;
   }
   function tbStatusText() {
     if (!tbData || !tbData.updated) return 'Noch kein Timebutler-Stand importiert.';
     const d = new Date(tbData.updated), age = Math.floor((Date.now() - d.getTime()) / 86400000);
-    const n = PLAN.team.filter(m => m.type !== 'extern' && m.tb).length;
+    const n = PLAN.team.filter(m => m.type !== 'extern' && m.tb).length, nb = tbBlRows().filter(r => r.tb).length;
     return 'Stand ' + d.toLocaleDateString('de-DE') + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
-      + (tbData.by ? ' (' + String(tbData.by).split('@')[0] + ')' : '') + ' · ' + n + ' Monteur' + (n === 1 ? '' : 'e') + ' zugeordnet'
+      + (tbData.by ? ' (' + String(tbData.by).split('@')[0] + ')' : '') + ' · zugeordnet: ' + n + ' Monteur' + (n === 1 ? '' : 'e') + ', ' + nb + ' Bauleiter'
       + (age >= 7 ? ' · ⚠ ' + age + ' Tage alt' : '');
   }
 
@@ -597,7 +600,18 @@
     // Timebutler: ganztägig abwesend zählt wie ein weiteres volles Fenster → Einsatz an dem Tag wird als Konflikt markiert
     for (const m of PLAN.team) for (const r of tbRanges(m)) if (!r.half && load[m.id]) add(m.id, r.start, r.end, TB_PSEUDO, false, null);
     const conflict = new Set();
-    conflict.tbBars = new Set(); conflict.double = new Set();
+    conflict.tbBars = new Set(); conflict.double = new Set(); conflict.tbBl = new Set();
+    // Bauleitung an einem Tag, an dem der Bauleiter laut Timebutler ganz abwesend ist
+    const blTb = new Map(tbBlRows().filter(r => r.tb).map(r => [r.id, r]));
+    if (blTb.size) for (const g of PLAN.groups) for (const r of g.rows) {
+      if (r.archived) continue;
+      for (const bar of (r.bars || [])) for (const a of blRanges(bar)) {
+        if (!blTb.has(a.id)) continue;
+        for (let ms = parse(a.start); ms <= parse(a.end); ms = addDays(ms, 1)) {
+          if (isWorkdayMs(ms) && tbDay(a.id, isoStr(ms)) === 'full') { conflict.add(bar); conflict.tbBl.add(bar); break; }
+        }
+      }
+    }
     for (const id in load) for (const ms in load[id]) {
       const day = load[id][ms];
       if (day.size < 2) continue;
@@ -1082,7 +1096,8 @@
         renderLanes(track, row, bar, bl, yBase);
       }
       // Timebutler-Abwesenheiten in der Monteur-Zeile (nur Anzeige, nicht verschiebbar)
-      if (isTeam) for (const a of tbRanges(row._member)) {
+      const tbOwner = isTeam ? row._member : isBauleiter ? row : null;
+      if (tbOwner) for (const a of tbRanges(tbOwner)) {
         const x0 = dayIndex(parse(a.start), startMs), x1 = dayIndex(parse(a.end), startMs);
         if (x1 < 0 || x0 > totalDays - 1) continue;
         const c0 = Math.max(0, x0), c1 = Math.min(totalDays - 1, x1);
@@ -1812,6 +1827,27 @@
     return `Interne Monteure: ${i} · Basis-Kapazität: ${i * 5} MT/Woche · Externe: ${x}`
          + (counts ? `<br><span class="m-cap-sub">Qualifikationen (intern): ${counts}</span>` : '');
   }
+  // Auswahlfeld „Name in Timebutler" für einen Monteur bzw. eine Bauleiter-Zeile
+  function tbSelect(p, rerender) {
+    const tbSel = document.createElement('select'); tbSel.className = 'm-tbsel';
+    tbSel.title = 'Name in Timebutler – Abwesenheiten werden für diese Person übernommen';
+    const tbNames = (tbData && tbData.names) || [];
+    [['', 'Timebutler: –']].concat([...new Set(tbNames.concat(p.tb ? [p.tb] : []))].map(n => [n, '⇄ ' + n])).forEach(([v, t]) => {
+      const o = el('option', null, t); o.value = v; tbSel.appendChild(o);
+    });
+    tbSel.value = p.tb || '';
+    if (!tbNames.length && !p.tb) tbSel.style.display = 'none';
+    tbSel.addEventListener('change', () => {
+      const v = tbSel.value, other = v && tbPeople().find(x => x !== p && x.tb === v);
+      if (other && !confirm(`„${v}" ist schon „${tbPersonName(other)}" zugeordnet. Dort entfernen und hier zuordnen?`)) { tbSel.value = p.tb || ''; return; }
+      if (other) delete other.tb;
+      if (v) p.tb = v; else delete p.tb;
+      logChange(`Timebutler-Zuordnung: „${tbPersonName(p)}" ${v ? '= ' + v : 'entfernt'}`, 'zeitplan');
+      save(); render(); rerender();
+      if (v && !((tbData && tbData.abs) || {})[v]) toast('Abwesenheiten von „' + v + '" kommen mit dem nächsten Import');
+    });
+    return tbSel;
+  }
   function refreshCapInfo() { document.getElementById('m-cap').innerHTML = teamCapInfo(); document.getElementById('m-tb-status').textContent = tbStatusText(); }
   function renderTeamList() {
     refreshCapInfo();
@@ -1862,23 +1898,8 @@
         render(); renderTeamList();
       };
       // Zuordnung zum Namen in Timebutler (nur interne Monteure)
-      const tbSel = document.createElement('select'); tbSel.className = 'm-tbsel';
-      tbSel.title = 'Name in Timebutler – Abwesenheiten werden für diese Person übernommen';
-      const tbNames = (tbData && tbData.names) || [];
-      [['', 'Timebutler: –']].concat([...new Set(tbNames.concat(m.tb ? [m.tb] : []))].map(n => [n, '⇄ ' + n])).forEach(([v, t]) => {
-        const o = el('option', null, t); o.value = v; tbSel.appendChild(o);
-      });
-      tbSel.value = m.tb || '';
-      tbSel.style.display = (m.type === 'extern' || (!tbNames.length && !m.tb)) ? 'none' : '';
-      tbSel.addEventListener('change', () => {
-        const v = tbSel.value, other = v && PLAN.team.find(x => x !== m && x.tb === v);
-        if (other && !confirm(`„${v}" ist schon „${other.name}" zugeordnet. Dort entfernen und hier zuordnen?`)) { tbSel.value = m.tb || ''; return; }
-        if (other) delete other.tb;
-        if (v) m.tb = v; else delete m.tb;
-        logChange(`Timebutler-Zuordnung: „${m.name}" ${v ? '= ' + v : 'entfernt'}`, 'zeitplan');
-        save(); render(); renderTeamList();
-        if (v && !((tbData && tbData.abs) || {})[v]) toast('Abwesenheiten von „' + v + '" kommen mit dem nächsten Import');
-      });
+      const tbSel = tbSelect(m, renderTeamList);
+      if (m.type === 'extern') tbSel.style.display = 'none';
       row1.appendChild(name); row1.appendChild(sel); row1.appendChild(sizeWrap); row1.appendChild(del);
 
       const chips = el('div', 'm-trades');
@@ -1964,7 +1985,7 @@
   }
   function renderBauleiterList() {
     const g = bauleiterGroup();
-    document.getElementById('bl-cap').textContent = g.rows.length + ' Bauleiter · Urlaube im Zeitplan pro Person eintragbar (ohne Wirkung auf die Monteur-Kapazität)';
+    document.getElementById('bl-cap').textContent = g.rows.length + ' Bauleiter · Urlaube im Zeitplan pro Person eintragbar (ohne Wirkung auf die Monteur-Kapazität) · Timebutler: Import im Fenster „Monteure", Zuordnung hier';
     blList.innerHTML = '';
     g.rows.forEach((row) => {
       if (!row.bars) row.bars = [];
@@ -1984,11 +2005,11 @@
         });
         render(); renderBauleiterList();
       };
-      r1.appendChild(name); r1.appendChild(del);
+      r1.appendChild(name); r1.appendChild(tbSelect(row, renderBauleiterList)); r1.appendChild(del);
       item.appendChild(r1); blList.appendChild(item);
     });
   }
-  document.getElementById('manageBauleiter').onclick = () => { renderBauleiterList(); bloverlay.hidden = false; };
+  document.getElementById('manageBauleiter').onclick = () => { renderBauleiterList(); bloverlay.hidden = false; tbLoad().then(() => { if (!bloverlay.hidden) renderBauleiterList(); render(); }); };
   document.getElementById('bl-add').onclick = () => {
     bauleiterGroup().rows.push({ id: 'bl' + Date.now(), label: '', capRole: 'none', bars: [] });
     save(); render(); renderBauleiterList();
@@ -2111,6 +2132,7 @@
     conflicts.forEach(bar => {
       if (conflicts.double.has(bar)) addFlag(bar, 'Monteur doppelt verplant');
       if (conflicts.tbBars.has(bar)) addFlag(bar, 'Monteur laut Timebutler abwesend');
+      if (conflicts.tbBl.has(bar)) addFlag(bar, 'Bauleiter laut Timebutler abwesend');
     });
     capData.infeasible.forEach(bar => addFlag(bar, 'Fenster zu kurz für die Arbeitstage'));
     const sheet = el('div', 'sheet');
@@ -2297,8 +2319,8 @@
       eachWorkday(bar.start, bar.end, (ms) => { const c = get(m.id, ms); if (m.type === 'extern') c.booking = true; else c.urlaub = true; });
     }
     // Timebutler: ganzer Tag = wie Urlaub (c.tb merkt die Quelle), halber Tag nur als Hinweis
-    for (const m of PLAN.team) {
-      if (m.type === 'extern' || !m.tb) continue;
+    for (const m of tbPeople()) {
+      if (!m.tb) continue;
       for (let i = 0; i < 5; i++) {
         const ms = addDays(selMonday, i), h = tbDay(m.id, isoStr(ms)); if (!h) continue;
         const c = get(m.id, ms);
