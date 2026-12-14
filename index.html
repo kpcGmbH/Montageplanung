@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Montageplanung – Zeitplan</title>
-  <link rel="stylesheet" href="styles.css?v=134">
+  <link rel="stylesheet" href="styles.css?v=135">
 </head>
 <body>
   <!-- Login-Gate: App erst nach Microsoft-Anmeldung sichtbar (keine Demodaten) -->
@@ -179,6 +179,15 @@
     <div class="dialog wide" role="dialog" aria-modal="true">
       <h3>Monteure verwalten</h3>
       <div id="m-cap" class="m-cap"></div>
+      <div id="m-tb" class="m-tb">
+        <div class="m-tb-head"><b>Timebutler</b> <span id="m-tb-status"></span></div>
+        <div class="m-tb-actions">
+          <button id="m-tb-open" class="btn" type="button" title="Öffnet deinen Timebutler-Kalenderexport – der Browser lädt die .ics-Datei herunter">1. Export herunterladen</button>
+          <button id="m-tb-file" class="btn" type="button" title="Heruntergeladene .ics-Datei auswählen (oder einfach auf dieses Fenster ziehen)">2. Datei importieren …</button>
+          <input id="m-tb-input" type="file" accept=".ics,text/calendar" hidden>
+          <span class="m-tb-hint">oder .ics-Datei hierher ziehen</span>
+        </div>
+      </div>
       <div id="m-list" class="m-list"></div>
       <div class="dialog-actions">
         <button id="m-add" class="btn">+ Monteur</button>
@@ -363,8 +372,8 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.38.4/lib/msal-browser.min.js"></script>
-  <script src="data.js?v=134"></script>
-  <script src="cloud.js?v=134"></script>
-  <script src="app.js?v=134"></script>
+  <script src="data.js?v=135"></script>
+  <script src="cloud.js?v=135"></script>
+  <script src="app.js?v=135"></script>
 </body>
 </html>

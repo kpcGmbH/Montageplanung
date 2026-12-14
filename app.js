@@ -364,6 +364,122 @@
     return e;
   }
 
+  // ---- Timebutler: Abwesenheiten der eigenen Monteure ----
+  // Timebutler erlaubt keinen Abruf aus der App (kein CORS) und der Export-Link ist geheim (Repo öffentlich).
+  // Darum: Link nur im eigenen Browser merken, .ics herunterladen und hier importieren. Gespeichert wird nur,
+  // was zugeordnete Monteure betrifft, in einer eigenen Datei der Site (Timebutler/abwesenheiten.json) –
+  // nicht im Plan, nicht im Verlauf, nicht im Undo. Zuordnung: PLAN.team[].tb = Name in Timebutler.
+  // Ganzer Tag abwesend wirkt wie Urlaub (gibt Einsätze frei, zählt bei Kapazität/Doppelbuchung);
+  // ein halber Tag (Vormittag/Nachmittag) wird nur angezeigt.
+  const TB_FOLDER = 'Timebutler', TB_FILE = 'abwesenheiten.json', TB_LOCAL = 'montageplanung_timebutler', TB_LINK = 'montageplanung_tb_link';
+  let tbData = null;            // { updated, by, names: [...], abs: { name: [[start, end, 'vm'|'nm'|''], …] } }
+  let tbIdx = null, tbSig = '';
+  const TB_PSEUDO = { tb: true };   // Platzhalter-„Fenster" für die Doppelbuchungsprüfung
+  const tbMember = (pid) => PLAN.team.find(t => t.id === pid);
+  function tbIndex() {
+    const sig = (tbData && tbData.updated || '') + '§' + PLAN.team.map(m => m.id + ':' + (m.type === 'extern' ? '' : (m.tb || ''))).join(',');
+    if (tbIdx && sig === tbSig) return tbIdx;
+    tbSig = sig; tbIdx = {};
+    const abs = (tbData && tbData.abs) || {};
+    for (const m of PLAN.team) {
+      if (m.type === 'extern' || !m.tb || !abs[m.tb]) continue;
+      const days = tbIdx[m.id] = {};
+      for (const [s, e, h] of abs[m.tb]) {
+        for (let ms = parse(s); ms <= parse(e); ms = addDays(ms, 1)) {
+          const k = isoStr(ms), cur = days[k];
+          days[k] = (!h || cur === 'full' || (cur && cur !== h)) ? 'full' : h;   // VM + NM am selben Tag = ganzer Tag
+        }
+      }
+    }
+    return tbIdx;
+  }
+  // 'full' | 'vm' | 'nm' | ''
+  const tbDay = (pid, iso) => { const d = tbIndex()[pid]; return (d && d[iso]) || ''; };
+  // zusammenhängende Zeiträume je Monteur (für Zeitplan und Kapazität)
+  function tbRanges(m) {
+    if (!m || m.type === 'extern' || !m.tb || !tbData || !tbData.abs || !tbData.abs[m.tb]) return [];
+    return tbData.abs[m.tb].map(([s, e, h]) => ({ start: s, end: e, half: h || '' }));
+  }
+  const TB_HALF = { vm: 'vormittags', nm: 'nachmittags' };
+  // .ics (Timebutler-Export) lesen: nur ganztägige bzw. halbtägige Abwesenheiten, keine Geburtstage
+  function tbParseIcs(text) {
+    const t = String(text || '').replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '');
+    const unesc = (s) => s.replace(/\\n/gi, ' ').replace(/\\([,;\\])/g, '$1').trim();
+    const ymd = (v) => { const m = /(\d{4})(\d{2})(\d{2})/.exec(v || ''); return m ? m[1] + '-' + m[2] + '-' + m[3] : null; };
+    const out = [];
+    for (const blk of t.split('BEGIN:VEVENT').slice(1)) {
+      const body = blk.split('END:VEVENT')[0];
+      const get = (k) => { const m = new RegExp('^' + k + '[^:\\n]*:(.*)$', 'm').exec(body); return m ? m[1] : null; };
+      if (get('RRULE')) continue;                      // Geburtstage (jährliche Wiederholung)
+      const sum = unesc(get('SUMMARY') || '');
+      if (!sum || /^Geburtstag\b/i.test(sum)) continue;
+      const parts = sum.split(',').map(x => x.trim());
+      const name = parts[0]; if (!name) continue;
+      const rest = parts.slice(1).join(' ').toLowerCase();
+      const half = /vormittag/.test(rest) ? 'vm' : /nachmittag/.test(rest) ? 'nm' : '';
+      const s = ymd(get('DTSTART')); if (!s) continue;
+      const dtEnd = get('DTEND'), dateOnly = /^DTSTART;VALUE=DATE:/m.test(body);
+      let e = ymd(dtEnd) || s;
+      if (dateOnly && dtEnd && e > s) e = isoStr(addDays(parse(e), -1));   // DTEND ist bei Ganztägigen exklusiv
+      if (e < s) e = s;
+      out.push({ name, start: s, end: e, half });
+    }
+    return out;
+  }
+  const tbNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Vorschlag für die Zuordnung: gleicher Name, sonst eindeutiger Vor- bzw. Nachname
+  function tbGuess(m, names, taken) {
+    const n = tbNorm(m.name); if (!n) return '';
+    const free = names.filter(x => !taken.has(x));
+    const exact = free.filter(x => tbNorm(x) === n); if (exact.length === 1) return exact[0];
+    const words = n.split(' ');
+    const hit = free.filter(x => { const w = tbNorm(x).split(' '); return words.every(p => w.includes(p)); });
+    return hit.length === 1 ? hit[0] : '';
+  }
+  async function tbLoad() {
+    try {
+      if (window.Cloud && Cloud.isReady()) tbData = await Cloud.loadFile(TB_FOLDER, TB_FILE);
+      else tbData = JSON.parse(localStorage.getItem(TB_LOCAL) || 'null');
+    } catch (e) { /* ohne Timebutler weiterarbeiten */ }
+    tbIdx = null;
+  }
+  // Import: Datei lesen, Zuordnung ergänzen, nur zugeordnete Monteure ab 2 Monaten vor heute speichern
+  async function tbImport(text) {
+    const evs = tbParseIcs(text);
+    if (!evs.length) { alert('In der Datei wurden keine Abwesenheiten gefunden. Ist es der Timebutler-Kalenderexport (.ics)?'); return false; }
+    const names = [...new Set(evs.map(e => e.name))].sort((a, b) => a.localeCompare(b, 'de'));
+    const taken = new Set(PLAN.team.map(m => m.tb).filter(Boolean));
+    const guessed = [];
+    for (const m of PLAN.team) {
+      if (m.type === 'extern' || m.tb) continue;
+      const g = tbGuess(m, names, taken);
+      if (g) { m.tb = g; taken.add(g); guessed.push(m.name + ' = ' + g); }
+    }
+    if (guessed.length) { logChange('Timebutler-Zuordnung ergänzt: ' + guessed.join(', '), 'zeitplan'); save(); }
+    const from = isoStr(addDays(todayMs(), -62));
+    const abs = {};
+    for (const e of evs) {
+      if (!taken.has(e.name) || e.end < from) continue;
+      (abs[e.name] = abs[e.name] || []).push([e.start, e.end, e.half]);
+    }
+    for (const k in abs) abs[k].sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    const data = { version: 1, updated: new Date().toISOString(), by: (window.Cloud && Cloud.account && Cloud.account()) || '', names, abs };
+    if (window.Cloud && Cloud.isReady()) await Cloud.saveFile(TB_FOLDER, TB_FILE, data);
+    else localStorage.setItem(TB_LOCAL, JSON.stringify(data));
+    tbData = data; tbIdx = null;
+    const n = Object.keys(abs).length;
+    toast('Timebutler übernommen: ' + n + ' Monteur' + (n === 1 ? '' : 'e') + (guessed.length ? ' · neu zugeordnet: ' + guessed.length : ''));
+    return true;
+  }
+  function tbStatusText() {
+    if (!tbData || !tbData.updated) return 'Noch kein Timebutler-Stand importiert.';
+    const d = new Date(tbData.updated), age = Math.floor((Date.now() - d.getTime()) / 86400000);
+    const n = PLAN.team.filter(m => m.type !== 'extern' && m.tb).length;
+    return 'Stand ' + d.toLocaleDateString('de-DE') + ' ' + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
+      + (tbData.by ? ' (' + String(tbData.by).split('@')[0] + ')' : '') + ' · ' + n + ' Monteur' + (n === 1 ? '' : 'e') + ' zugeordnet'
+      + (age >= 7 ? ' · ⚠ ' + age + ' Tage alt' : '');
+  }
+
   // ---- Kapazität / Auslastung berechnen ----
   // Kapazität pro Tag = interne Monteure − Urlaub + gebuchte externe Trupps (an Arbeitstagen).
   // Bedarf = feste Arbeitstage je Termin, per Heuristik optimal im Vertragsfenster verteilt
@@ -385,6 +501,17 @@
         const x1 = clamp(dayIndex(parse(bar.end), startMs), 0, totalDays-1);
         const delta = extern ? (+bar.size || def) : -1;
         for (let i = x0; i <= x1; i++) if (days[i].work) cap[i] = Math.max(0, cap[i] + delta);
+      }
+    }
+
+    // Timebutler: ganztägig abwesende interne Monteure fehlen wie bei Urlaub (nicht doppelt, wenn auch Urlaub eingetragen)
+    for (const m of PLAN.team) {
+      if (m.type === 'extern') continue;
+      const vac = (ms) => (m.bars || []).some(b => b.cat === 'vacation' && parse(b.start) <= ms && parse(b.end) >= ms);
+      for (const r of tbRanges(m)) {
+        if (r.half) continue;
+        const x0 = Math.max(0, dayIndex(parse(r.start), startMs)), x1 = Math.min(totalDays - 1, dayIndex(parse(r.end), startMs));
+        for (let i = x0; i <= x1; i++) if (days[i].work && !vac(addDays(startMs, i))) cap[i] = Math.max(0, cap[i] - 1);
       }
     }
 
@@ -467,12 +594,22 @@
         }
       }
     }
+    // Timebutler: ganztägig abwesend zählt wie ein weiteres volles Fenster → Einsatz an dem Tag wird als Konflikt markiert
+    for (const m of PLAN.team) for (const r of tbRanges(m)) if (!r.half && load[m.id]) add(m.id, r.start, r.end, TB_PSEUDO, false, null);
     const conflict = new Set();
+    conflict.tbBars = new Set(); conflict.double = new Set();
     for (const id in load) for (const ms in load[id]) {
       const day = load[id][ms];
       if (day.size < 2) continue;
       let sum = 0; for (const w of day.values()) sum += w;
-      if (sum >= 2) for (const bar of day.keys()) conflict.add(bar);
+      if (sum < 2) continue;
+      const own = sum - (day.get(TB_PSEUDO) || 0);   // ohne Timebutler noch doppelt?
+      for (const bar of day.keys()) {
+        if (bar === TB_PSEUDO) continue;
+        conflict.add(bar);
+        if (day.has(TB_PSEUDO)) conflict.tbBars.add(bar);
+        if (own >= 2) conflict.double.add(bar);
+      }
     }
     return conflict;
   }
@@ -943,6 +1080,17 @@
         if (!showLanes) addLaneSummary(wb, laneMap.get(bar) || []);
         track.appendChild(wb);
         renderLanes(track, row, bar, bl, yBase);
+      }
+      // Timebutler-Abwesenheiten in der Monteur-Zeile (nur Anzeige, nicht verschiebbar)
+      if (isTeam) for (const a of tbRanges(row._member)) {
+        const x0 = dayIndex(parse(a.start), startMs), x1 = dayIndex(parse(a.end), startMs);
+        if (x1 < 0 || x0 > totalDays - 1) continue;
+        const c0 = Math.max(0, x0), c1 = Math.min(totalDays - 1, x1);
+        const tb = el('div', 'tb-abs' + (a.half ? ' half' : ''));
+        tb.style.left = (c0 * dayWidth) + 'px';
+        tb.style.width = Math.max((c1 - c0 + 1) * dayWidth - 2, 3) + 'px';
+        tb.title = 'Abwesend laut Timebutler' + (a.half ? ' (' + TB_HALF[a.half] + ')' : '') + ': ' + fmt(parse(a.start)) + (a.end !== a.start ? ' – ' + fmt(parse(a.end)) : '');
+        track.insertBefore(tb, track.firstChild);   // unter den Balken
       }
       r.appendChild(label); r.appendChild(track);
       return r;
@@ -1664,7 +1812,7 @@
     return `Interne Monteure: ${i} · Basis-Kapazität: ${i * 5} MT/Woche · Externe: ${x}`
          + (counts ? `<br><span class="m-cap-sub">Qualifikationen (intern): ${counts}</span>` : '');
   }
-  function refreshCapInfo() { document.getElementById('m-cap').innerHTML = teamCapInfo(); }
+  function refreshCapInfo() { document.getElementById('m-cap').innerHTML = teamCapInfo(); document.getElementById('m-tb-status').textContent = tbStatusText(); }
   function renderTeamList() {
     refreshCapInfo();
     mList.innerHTML = '';
@@ -1713,6 +1861,24 @@
         });
         render(); renderTeamList();
       };
+      // Zuordnung zum Namen in Timebutler (nur interne Monteure)
+      const tbSel = document.createElement('select'); tbSel.className = 'm-tbsel';
+      tbSel.title = 'Name in Timebutler – Abwesenheiten werden für diese Person übernommen';
+      const tbNames = (tbData && tbData.names) || [];
+      [['', 'Timebutler: –']].concat([...new Set(tbNames.concat(m.tb ? [m.tb] : []))].map(n => [n, '⇄ ' + n])).forEach(([v, t]) => {
+        const o = el('option', null, t); o.value = v; tbSel.appendChild(o);
+      });
+      tbSel.value = m.tb || '';
+      tbSel.style.display = (m.type === 'extern' || (!tbNames.length && !m.tb)) ? 'none' : '';
+      tbSel.addEventListener('change', () => {
+        const v = tbSel.value, other = v && PLAN.team.find(x => x !== m && x.tb === v);
+        if (other && !confirm(`„${v}" ist schon „${other.name}" zugeordnet. Dort entfernen und hier zuordnen?`)) { tbSel.value = m.tb || ''; return; }
+        if (other) delete other.tb;
+        if (v) m.tb = v; else delete m.tb;
+        logChange(`Timebutler-Zuordnung: „${m.name}" ${v ? '= ' + v : 'entfernt'}`, 'zeitplan');
+        save(); render(); renderTeamList();
+        if (v && !((tbData && tbData.abs) || {})[v]) toast('Abwesenheiten von „' + v + '" kommen mit dem nächsten Import');
+      });
       row1.appendChild(name); row1.appendChild(sel); row1.appendChild(sizeWrap); row1.appendChild(del);
 
       const chips = el('div', 'm-trades');
@@ -1731,11 +1897,41 @@
         };
         chips.appendChild(chip);
       }
+      chips.appendChild(tbSel);
       item.appendChild(row1); item.appendChild(chips);
       mList.appendChild(item);
     });
   }
-  function openTeamDialog() { renderTeamList(); moverlay.hidden = false; }
+  function openTeamDialog() { renderTeamList(); moverlay.hidden = false; tbLoad().then(() => { if (!moverlay.hidden) renderTeamList(); render(); }); }
+  // Timebutler: Link nur in diesem Browser merken (er ist geheim und darf nicht in den Plan/ins Repo)
+  document.getElementById('m-tb-open').onclick = () => {
+    let link = localStorage.getItem(TB_LINK) || '';
+    if (!link) {
+      link = (prompt('Timebutler-Kalenderexport-Link einfügen (Timebutler → Kalender abonnieren).\nEr wird nur in diesem Browser gespeichert.') || '').trim();
+      if (!/^https:\/\/[^\s]*timebutler\.(de|com)\//i.test(link)) { if (link) alert('Das sieht nicht nach einem Timebutler-Link aus.'); return; }
+      localStorage.setItem(TB_LINK, link);
+    }
+    window.open(link, '_blank', 'noopener');
+  };
+  document.getElementById('m-tb-open').addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (confirm('Gemerkten Timebutler-Link in diesem Browser vergessen?')) localStorage.removeItem(TB_LINK);
+  });
+  const tbInput = document.getElementById('m-tb-input');
+  document.getElementById('m-tb-file').onclick = () => { tbInput.value = ''; tbInput.click(); };
+  async function tbImportFile(f) {
+    if (!f) return;
+    try { if (await tbImport(await f.text())) { renderTeamList(); render(); } }
+    catch (e) { alert('Timebutler-Import fehlgeschlagen: ' + (e && e.message || e)); }
+  }
+  tbInput.addEventListener('change', () => tbImportFile(tbInput.files[0]));
+  moverlay.addEventListener('dragover', (e) => { e.preventDefault(); moverlay.classList.add('tb-drop'); });
+  moverlay.addEventListener('dragleave', (e) => { if (e.target === moverlay) moverlay.classList.remove('tb-drop'); });
+  moverlay.addEventListener('drop', (e) => {
+    e.preventDefault(); moverlay.classList.remove('tb-drop');
+    const f = [...(e.dataTransfer.files || [])].find(x => /\.ics$/i.test(x.name) || x.type === 'text/calendar');
+    if (f) tbImportFile(f); else alert('Bitte die .ics-Datei aus dem Timebutler-Export hierher ziehen.');
+  });
   document.getElementById('manageTeam').onclick = openTeamDialog;
   document.getElementById('m-add').onclick = () => {
     PLAN.team.push({ id: 't' + Date.now(), name: '', type: 'intern', trades: [] });
@@ -1912,7 +2108,10 @@
     const conflicts = computeConflicts();
     const flags = new Map();
     const addFlag = (bar, reason) => { const a = flags.get(bar) || []; a.push(reason); flags.set(bar, a); };
-    conflicts.forEach(bar => addFlag(bar, 'Monteur doppelt verplant'));
+    conflicts.forEach(bar => {
+      if (conflicts.double.has(bar)) addFlag(bar, 'Monteur doppelt verplant');
+      if (conflicts.tbBars.has(bar)) addFlag(bar, 'Monteur laut Timebutler abwesend');
+    });
     capData.infeasible.forEach(bar => addFlag(bar, 'Fenster zu kurz für die Arbeitstage'));
     const sheet = el('div', 'sheet');
     sheet.appendChild(buildHeader());
@@ -2012,7 +2211,7 @@
   // geplanten Zeitplan-Einsatz → gibt den Phasen-Platz frei (offener Bedarf).
   const weekOverride = (pid, dISO) => { const a = assignments[akey(pid, dISO)]; return !!(a && ABSENCE_TYPES.has(a.type)); };
   // Ist die Person an dem Tag laut Zeitplan im Urlaub (interner Vacation-Balken)? Dann auch nicht verfügbar.
-  const onUrlaub = (pid, ms) => { const m = PLAN.team.find(t => t.id === pid); return !!(m && m.type !== 'extern' && (m.bars || []).some(b => b.cat === 'vacation' && parse(b.start) <= ms && parse(b.end) >= ms)); };
+  const onUrlaub = (pid, ms) => { const m = PLAN.team.find(t => t.id === pid); return !!(m && m.type !== 'extern' && ((m.bars || []).some(b => b.cat === 'vacation' && parse(b.start) <= ms && parse(b.end) >= ms) || tbDay(pid, isoStr(ms)) === 'full')); };
   // Zugeordnet, aber an dem Tag faktisch weg (überschrieben ODER im Urlaub) → gibt den Phasen-Platz frei.
   const unavailable = (pid, ms) => weekOverride(pid, isoStr(ms)) || onUrlaub(pid, ms);
 
@@ -2096,6 +2295,15 @@
     for (const m of PLAN.team) for (const bar of (m.bars || [])) {
       if (bar.cat !== 'vacation' && bar.cat !== 'booking') continue;
       eachWorkday(bar.start, bar.end, (ms) => { const c = get(m.id, ms); if (m.type === 'extern') c.booking = true; else c.urlaub = true; });
+    }
+    // Timebutler: ganzer Tag = wie Urlaub (c.tb merkt die Quelle), halber Tag nur als Hinweis
+    for (const m of PLAN.team) {
+      if (m.type === 'extern' || !m.tb) continue;
+      for (let i = 0; i < 5; i++) {
+        const ms = addDays(selMonday, i), h = tbDay(m.id, isoStr(ms)); if (!h) continue;
+        const c = get(m.id, ms);
+        if (h === 'full') { if (!c.urlaub) c.tb = true; c.urlaub = true; } else c.tbHalf = h;
+      }
     }
     // Archivierte Projekte zählen nirgends mit; Schlüssel ist die Zeilen-ID (Bereiche einer Baustelle sind verschieden)
     for (const row of projRows()) {
@@ -2226,7 +2434,7 @@
     const der = weekDerived();
     for (const m of cands) {
       const stt = der[akey(m.id, dISO)] || { projects: [], urlaub: false };
-      const busy = stt.urlaub ? 'Urlaub' : ((stt.labels || []).length ? stt.labels.join(', ') : '');
+      const busy = stt.urlaub ? (stt.tb ? 'abwesend (Timebutler)' : 'Urlaub') : ((stt.labels || []).length ? stt.labels.join(', ') : '');
       const b = el('button', 'need-menu-item' + (busy ? ' busy' : ''));
       b.appendChild(el('span', null, m.name + (m.type === 'extern' ? ' (ext)' : '')));
       if (busy) b.appendChild(el('span', 'need-menu-busy', busy));
@@ -2456,9 +2664,13 @@
           text = note.text; type = note.type;
           if (proj.length) { conflict = true; override = true; title = 'Überschreibt geplanten Einsatz: ' + disp.join(', ') + ' → dieser Einsatz ist jetzt offener Bedarf. (manuell hier: „' + note.text + '")'; }
         } else if (der.urlaub && proj.length) {
-          conflict = true; type = 'nv'; text = 'frei + ' + disp.join(', '); title = 'Konflikt: als frei markiert, aber Einsatz geplant (' + disp.join(', ') + ')';
+          conflict = true; type = 'nv'; text = (der.tb ? 'abwesend + ' : 'frei + ') + disp.join(', ');
+          title = 'Konflikt: ' + (der.tb ? 'laut Timebutler abwesend' : 'als frei markiert') + ', aber Einsatz geplant (' + disp.join(', ') + ')';
         } else if (der.urlaub) {
-          type = 'urlaub'; text = 'frei';
+          type = 'urlaub'; text = der.tb ? 'abwesend' : 'frei';
+          if (der.tb) title = 'Abwesend laut Timebutler';
+        } else if (der.tbHalf && !disp.length) {
+          type = 'urlaub'; text = 'abwesend ' + TB_HALF[der.tbHalf]; title = 'Laut Timebutler ' + TB_HALF[der.tbHalf] + ' abwesend';
         } else if (disp.length > 1) {
           // Mehrere Baustellen an einem Tag. Bei Monteuren „geteilter Tag" (blau gestreift); bei
           // Bauleitern bleibt es einfarbig violett (mehrere Baustellen sind für die Bauleitung normal).
@@ -2468,6 +2680,8 @@
           if (der.unconfirmed) { unconfirmed = true; title += ' — noch nicht bestätigt (Vorplanung)'; }
         }
         if (der.half && proj.length && type !== 'nv' && !(note && !extra)) { text += ' · ½ Tag'; title += (title ? '\n' : '') + 'Halber Montagetag'; }
+        const tbHalfHint = der.tbHalf && (disp.length || note) ? der.tbHalf : '';
+        if (tbHalfHint) title += (title ? '\n' : '') + '⚠ Laut Timebutler ' + TB_HALF[tbHalfHint] + ' abwesend';
         const cell = el('div', 'wk-cell' + dayCls(i) + (type ? ' t-' + type : '') + (conflict ? ' wk-conflict' : '') + (unconfirmed ? ' wk-unconfirmed' : '') + (override ? ' wk-override' : '') + (split ? ' wk-split' : ''));
         cell.dataset.key = key;
         if (text) cell.textContent = text;
@@ -2493,6 +2707,7 @@
         // Marken am rechten Zellenrand: 🌙 Übernachtung · Fahrzeug · ✉
         const badges = el('span', 'wk-badges');
         if (flex) badges.appendChild(el('span', 'wk-flex-badge', '⏳'));
+        if (tbHalfHint) badges.appendChild(el('span', 'wk-tbhalf', tbHalfHint === 'vm' ? 'VM' : 'NM'));
         if (night) badges.appendChild(el('span', 'wk-night', '🌙'));
         if (veh) badges.appendChild(el('span', 'wk-car' + ((occByDay[i][veh.id] || []).length > (+veh.seats || 0) ? ' over' : ''), veh.name));
         // ✉ Termineinladung direkt aus der Zelle: für das Gewerk, in dem die Person an dem Tag eingeplant ist
@@ -2517,7 +2732,7 @@
         }
         if (badges.childNodes.length) {
           cell.classList.add('wk-has-badges');
-          cell.style.paddingRight = (8 + (flex ? 18 : 0) + (night ? 18 : 0) + (veh ? 46 : 0) + (badges.querySelector('.wk-cell-ti') ? 16 : 0)) + 'px';
+          cell.style.paddingRight = (8 + (flex ? 18 : 0) + (tbHalfHint ? 26 : 0) + (night ? 18 : 0) + (veh ? 46 : 0) + (badges.querySelector('.wk-cell-ti') ? 16 : 0)) + 'px';
           cell.appendChild(badges);
         }
         // Baustellen-Einsatz (aus dem Zeitplan) lässt sich taggenau auf eine andere Person/einen anderen Tag ziehen
@@ -4123,9 +4338,15 @@
     // Solange ein Dialog/die Termineinladung offen ist, nicht abgleichen – die Maske hält Verweise auf die Daten
     Cloud.onCanSync(() => !barDragging && !['overlay', 'poverlay', 'roverlay', 'moverlay', 'bloverlay', 'woverlay', 'soverlay'].some(id => { const o = document.getElementById(id); return o && !o.hidden; }) && (!tiView || tiView.hidden));
     // Login-Gate: erst nach erfolgreicher Anmeldung die App zeigen (keine Demodaten für Unangemeldete)
-    Promise.resolve(Cloud.init()).then((authed) => { if (authed) revealApp(); else showGateLogin(); kdInit(); });
+    Promise.resolve(Cloud.init()).then((authed) => { if (authed) revealApp(); else showGateLogin(); kdInit(); tbLoad().then(render); });
   } else {
     revealApp(); // ohne Cloud-Modul kein Gate möglich
     kdInit();
+    tbLoad().then(render);
   }
+  // Timebutler-Stand regelmäßig nachladen (importiert jemand anderes, sehen es alle) – nicht bei offenem Dialog
+  setInterval(() => {
+    if (document.hidden) return;
+    tbLoad().then(() => { if (!document.querySelector('.overlay:not([hidden])')) render(); });
+  }, 30 * 60 * 1000);
 })();

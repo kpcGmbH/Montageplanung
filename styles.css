@@ -790,3 +790,19 @@ a.btn { text-decoration: none; display: inline-block; color: var(--ink); }
 /* Woche: Termin noch variabel */
 .wk-cell.wk-flex { outline: 2px dashed #8a6a00; outline-offset: -3px; font-style: italic; }
 .wk-flex-badge { font-size: 11px; line-height: 1; }
+
+/* Timebutler: Import im Monteure-Dialog, Abwesenheiten in Zeitplan und Woche */
+.m-tb { margin: 8px 0 4px; padding: 7px 9px; border: 1px dashed var(--line); border-radius: 6px; font-size: 12px; }
+.m-tb-head { margin-bottom: 5px; color: #51565c; }
+.m-tb-head b { color: #2c3035; margin-right: 4px; }
+.m-tb-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.m-tb-hint { color: #8a9096; font-size: 11px; }
+.overlay.tb-drop .m-tb { border-color: #b87333; background: rgba(184,115,51,.08); }
+.m-item select.m-tbsel { width: auto; max-width: 210px; margin-left: auto; font-size: 11.5px; padding: 2px 4px; }
+.tb-abs {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 3px; pointer-events: auto;
+  background: repeating-linear-gradient(135deg, rgba(244,100,90,.30) 0 5px, rgba(244,100,90,.12) 5px 10px);
+  border: 1px solid rgba(217,74,64,.55);
+}
+.tb-abs.half { top: 50%; }
+.wk-tbhalf { font-size: 9.5px; font-weight: 600; line-height: 1; padding: 1px 3px; border-radius: 3px; background: #f4645a; color: #fff; }
