@@ -19,3 +19,7 @@ import_montageplanung.json
 *.xls
 *.xlsx
 *.csv
+
+# Interne Notizen (Repo ist öffentlich)
+Projekt-Kontext.md
+Montageplanung_Zusammenfassung.md
